@@ -97,6 +97,18 @@ class Host:
 
 
 # --------------------------------------------------------------- périmètre
+# --------------------------------------------------------------------------- #
+# Périmètre autorisé
+# Ajoute ici les réseaux/IP PUBLICS que tu es autorisé à auditer (ton scope
+# écrit : pentest, bug bounty, ton propre VPS...). Les réseaux privés et le
+# loopback sont déjà acceptés. Exemple :
+#     AUTHORIZED_NETS = [ipaddress.ip_network("203.0.113.0/24")]
+# --------------------------------------------------------------------------- #
+AUTHORIZED_NETS: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [
+    # ipaddress.ip_network("203.0.113.0/24"),   # <- remplace par ta cible autorisée
+]
+
+
 def enforce_scope(targets: list[str], allow_public: bool) -> None:
     if allow_public:
         print(f"{C['HIGH']}[!] --allow-public : n'audite que des réseaux autorisés.{C['R']}")
@@ -106,9 +118,13 @@ def enforce_scope(targets: list[str], allow_public: bool) -> None:
             net = ipaddress.ip_network(t, strict=False)
         except ValueError:
             sys.exit(f"[!] Cible invalide : {t}")
-        if not (net.is_private or net.is_loopback or net.is_link_local):
-            sys.exit(f"[!] {t} n'est pas un réseau privé. Ajoute --allow-public "
-                     f"seulement sur un réseau que tu possèdes/autorisé.")
+        authorized = (
+            net.is_private or net.is_loopback or net.is_link_local
+            or any(net.version == a.version and net.subnet_of(a) for a in AUTHORIZED_NETS)
+        )
+        if not authorized:
+            sys.exit(f"[!] {t} hors périmètre. Ajoute-le à AUTHORIZED_NETS (scope autorisé) "
+                     f"ou utilise --allow-public si tu as l'autorisation écrite.")
 
 
 def expand(target: str) -> list[str]:

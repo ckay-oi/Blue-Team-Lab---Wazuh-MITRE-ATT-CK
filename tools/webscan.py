@@ -478,15 +478,28 @@ class Scanner:
 
 # --------------------------------------------------------------------------- #
 # Garde-fou de périmètre
+# Ajoute ici les réseaux/IP PUBLICS que tu es autorisé à scanner (ton scope
+# écrit). Les IP privées et le loopback sont déjà acceptées. Exemple :
+#     AUTHORIZED_NETS = [ipaddress.ip_network("203.0.113.0/24")]
 # --------------------------------------------------------------------------- #
+AUTHORIZED_NETS: list = [
+    # ipaddress.ip_network("203.0.113.0/24"),   # <- remplace par ta cible autorisée
+]
+
+
 def is_local_target(url: str) -> bool:
     host = urlparse(url).hostname or ""
     try:
         addrs = {ai[4][0] for ai in socket.getaddrinfo(host, None)}
     except socket.gaierror:
         return False
-    return all(ipaddress.ip_address(a.split("%")[0]).is_private or ipaddress.ip_address(a.split("%")[0]).is_loopback
-               for a in addrs)
+
+    def ok(a: str) -> bool:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        return (ip.is_private or ip.is_loopback
+                or any(ip.version == n.version and ip in n for n in AUTHORIZED_NETS))
+
+    return all(ok(a) for a in addrs)
 
 
 def print_summary(findings: list[Finding]) -> None:

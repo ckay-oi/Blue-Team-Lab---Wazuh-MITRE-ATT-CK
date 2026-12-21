@@ -9,6 +9,24 @@ tu vérifies que l'alerte MITRE remonte dans le dashboard.
 > système que tu possèdes. L'option pour lever le blocage n'est là que pour
 > une cible autorisée.
 
+### Auditer une cible publique autorisée
+
+N'utilise `--allow-public` / `--allow-remote` qu'en dernier recours : ça ouvre
+tout. Préfère la **liste blanche**, qui garde le garde-fou actif pour le reste.
+
+Édite la constante `AUTHORIZED_NETS` en haut de chaque fichier et ajoute ton
+scope écrit (pentest, bug bounty, ton VPS) :
+
+```python
+# dans netaudit.py ET webscan.py
+AUTHORIZED_NETS = [
+    ipaddress.ip_network("203.0.113.0/24"),   # ta cible autorisée
+]
+```
+
+Ensuite, tu lances **sans** drapeau : les IP de cette plage passent, tout le
+reste est refusé. Les réseaux privés restent acceptés dans tous les cas.
+
 ## Prérequis
 
 ```bash
