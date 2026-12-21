@@ -1,0 +1,103 @@
+<!--
+  Règles custom Wazuh — Blue Team Lab (Proxmox / pfSense / MITRE ATT&CK)
+
+  Détection des scans lancés depuis Kali (10.10.30.10) avec netaudit.py / webscan.py.
+  À fusionner dans /var/ossec/etc/rules/local_rules.xml sur le manager.
+  Les règles 100001 / 100002 existent déjà (brute force T1110) : ne pas dupliquer leurs IDs.
+
+  Déploiement (depuis le host Proxmox, cf. README) :
+    docker exec -i single-node-wazuh.manager-1 sh -c 'cat > /var/ossec/etc/rules/local_rules.xml' < local_rules.xml
+    docker exec single-node-wazuh.manager-1 /var/ossec/bin/wazuh-logtest   # vérifie le chargement, Ctrl+C
+    docker restart single-node-wazuh.manager-1
+
+  Hypothèses :
+    - pfSense envoie filterlog en syslog au manager (décodeur pfSense natif de Wazuh,
+      groupe "pfsense", champs data.srcip / data.dstport / action=block).
+    - Le serveur web supervisé (Apache/Nginx) remonte ses access logs à l'agent Wazuh
+      (règles web natives 31xxx).
+  Si les SID parents (voir <if_sid>) diffèrent sur ta version, ajuste-les avec wazuh-logtest.
+-->
+
+<group name="local,attack,recon,">
+
+  <!-- =========================================================
+       1) SCAN DE PORTS / RÉSEAU  (netaudit.py)  →  MITRE T1046
+       Signature : une même IP source déclenche beaucoup de blocages
+       pfSense vers des ports/hôtes variés en peu de temps.
+       ========================================================= -->
+
+  <!-- Règle socle : un blocage firewall pfSense. Sert d'ancre à la fréquence.
+       87701 = "pfSense firewall drop event" dans le ruleset Wazuh ; si ta version
+       décode autrement, remplace <if_sid> par le SID que wazuh-logtest affiche. -->
+  <rule id="100010" level="3">
+    <if_sid>87701</if_sid>
+    <action>block</action>
+    <description>pfSense: paquet bloqué (socle détection scan).</description>
+    <group>firewall_drop,</group>
+  </rule>
+
+  <!-- Fréquence : 15 blocages de la MÊME source en 30 s → scan de ports.
+       frequency compte les déclenchements de la règle 100010 ; same_source_ip
+       exige que ce soit la même IP attaquante. -->
+  <rule id="100011" level="10" frequency="15" timeframe="30">
+    <if_matched_sid>100010</if_matched_sid>
+    <same_source_ip />
+    <description>Scan de ports détecté : $(srcip) a généré de multiples blocages pfSense (Network Service Scanning).</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+    <group>recon,portscan,attack,pci_dss_11.4,</group>
+  </rule>
+
+  <!-- Variante hôte : rafale de connexions TCP refusées vues côté système
+       (kernel/iptables remontés par l'agent). 5710/5157 selon la source. -->
+  <rule id="100012" level="10" frequency="20" timeframe="20">
+    <if_matched_sid>4151</if_matched_sid>
+    <same_source_ip />
+    <description>Scan de ports (côté hôte) : rafale de connexions refusées depuis $(srcip).</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+    <group>recon,portscan,attack,</group>
+  </rule>
+
+  <!-- =========================================================
+       2) SCAN WEB / FUZZING  (webscan.py)  →  MITRE T1595.003
+       Signature : rafale de 404 / erreurs HTTP depuis une IP
+       (le crawler teste .env, .git, backups, chemins d'injection...).
+       ========================================================= -->
+
+  <!-- Socle : un 404 web natif (31101 = "Web server 400 error code").
+       31151 cible plus spécifiquement les codes 4xx côté access log. -->
+  <rule id="100020" level="3">
+    <if_sid>31101,31151,31103,31104,31105,31106,31108</if_sid>
+    <description>Erreur web 4xx/5xx (socle détection scan web).</description>
+    <group>web,accesslog,</group>
+  </rule>
+
+  <!-- Fréquence : 25 erreurs web de la même source en 20 s → scan de vulnérabilités web. -->
+  <rule id="100021" level="10" frequency="25" timeframe="20">
+    <if_matched_sid>100020</if_matched_sid>
+    <same_source_ip />
+    <description>Scan de vulnérabilités web détecté : rafale d'erreurs HTTP depuis $(srcip) (Active Scanning).</description>
+    <mitre>
+      <id>T1595</id>
+      <id>T1595.003</id>
+    </mitre>
+    <group>web,recon,attack,pci_dss_6.5,</group>
+  </rule>
+
+  <!-- Accès direct à des fichiers sensibles testés par webscan.py
+       (.env, .git/, wp-config.php.bak, phpinfo...). Une seule requête suffit. -->
+  <rule id="100022" level="12">
+    <if_sid>31101,31108,31151,31161,31164,31103,31104,31105,31106</if_sid>
+    <url type="pcre2">(?i)(\.env|\.git/|\.svn/|wp-config\.php|phpinfo|\.sql|\.bak|id_rsa|/actuator/|\.htpasswd)</url>
+    <description>Tentative d'accès à un fichier sensible : $(url) depuis $(srcip).</description>
+    <mitre>
+      <id>T1595</id>
+      <id>T1083</id>
+    </mitre>
+    <group>web,recon,attack,</group>
+  </rule>
+
+</group>
